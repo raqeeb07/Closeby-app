@@ -130,6 +130,7 @@ jobs:
             @Volatile private var running = false
             @Volatile private var roomCode = ""
             @Volatile private var myName = ""
+            @Volatile private var myCid = ""
             private var worker: Thread? = null
 
             override fun onBind(intent: Intent?): IBinder? = null
@@ -137,6 +138,7 @@ jobs:
             override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
               val code = intent?.getStringExtra("room") ?: ""
               myName = intent?.getStringExtra("name") ?: ""
+              myCid = intent?.getStringExtra("cid") ?: ""
               createChannels()
               val bgNotif = NotificationCompat.Builder(this, "closeby_bg")
                 .setContentTitle("CloseBy")
@@ -188,6 +190,8 @@ jobs:
                       if (l.startsWith("data:")) {
                         val json = JSONObject(l.substring(5).trim())
                         if (json.optString("event") == "message") {
+                          val tags = json.optJSONArray("tags")?.toString() ?: ""
+                          if (myCid.isNotEmpty() && tags.contains(myCid)) continue
                           val title = json.optString("title", "CloseBy")
                           val msg = json.optString("message", "")
                           if (myName.isEmpty() || !title.contains(myName, ignoreCase = true)) {
@@ -244,10 +248,11 @@ jobs:
             private var fileCallback: ValueCallback<Array<Uri>>? = null
             inner class Bridge {
               @JavascriptInterface
-              fun setRoom(code: String, name: String) {
+              fun setRoom(code: String, name: String, cid: String) {
                 val i = Intent(this@MainActivity, CloseByService::class.java)
                 i.putExtra("room", code)
                 i.putExtra("name", name)
+                i.putExtra("cid", cid)
                 if (code.isNotEmpty()) ContextCompat.startForegroundService(this@MainActivity, i)
                 else stopService(i)
               }
@@ -315,3 +320,4 @@ jobs:
         with:
           name: CloseBy-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+          
