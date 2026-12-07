@@ -1,0 +1,164 @@
+name: Build CloseBy APK
+on:
+  push:
+    branches: [ "*" ]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create Android project
+        run: |
+          mkdir -p app/src/main/java/com/closeby/app app/src/main/res/values app/src/main/res/drawable app/src/main/res/mipmap-anydpi-v26 app/src/main/res/mipmap-xxxhdpi app/src/main/assets
+          python3 - << 'PY'
+          import glob, os, pathlib, struct, zlib
+          html_files = sorted(glob.glob("*.html"), key=os.path.getmtime, reverse=True)
+          assert html_files, "No .html file found in repo root"
+          s = pathlib.Path(html_files[0]).read_text(encoding="utf-8")
+          pathlib.Path("app/src/main/assets/index.html").write_text(s, encoding="utf-8")
+
+          size = 192
+          c = size / 2.0
+          rows = []
+          for y in range(size):
+            row = bytearray([0])
+            for x in range(size):
+              dx, dy = abs(x - c * 0.92), abs(y - c)
+              in_big = (dx / (size * 0.28)) ** 0.55 + (dy / (size * 0.28)) ** 0.55 <= 1.0
+              sx, sy = abs(x - size * 0.72), abs(y - size * 0.28)
+              in_small = (sx / (size * 0.10)) ** 0.55 + (sy / (size * 0.10)) ** 0.55 <= 1.0
+              row.extend((255, 255, 255, 255) if (in_big or in_small) else (244, 63, 94, 255))
+            rows.append(bytes(row))
+          raw = b"".join(rows)
+          def chunk(tag, data):
+            return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+          png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
+          pathlib.Path("app/src/main/res/mipmap-xxxhdpi/ic_launcher.png").write_bytes(png)
+          PY
+          cat << 'EOF' > settings.gradle.kts
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }
+          rootProject.name = "CloseBy"
+          include(":app")
+          EOF
+          cat << 'EOF' > build.gradle.kts
+          plugins { id("com.android.application") version "8.5.2" apply false; id("org.jetbrains.kotlin.android") version "1.9.24" apply false }
+          EOF
+          cat << 'EOF' > gradle.properties
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          EOF
+          cat << 'EOF' > app/build.gradle.kts
+          plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
+          android {
+            namespace = "com.closeby.app"
+            compileSdk = 34
+            defaultConfig { applicationId = "com.closeby.app"; minSdk = 24; targetSdk = 34; versionCode = 1; versionName = "1.0" }
+            compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+            kotlinOptions { jvmTarget = "17" }
+          }
+          dependencies { implementation("androidx.core:core-ktx:1.13.1"); implementation("androidx.appcompat:appcompat:1.7.0") }
+          EOF
+          cat << 'EOF' > app/src/main/res/drawable/ic_launcher_bg.xml
+          <shape xmlns:android="http://schemas.android.com/apk/res/android"><solid android:color="#F43F5E"/></shape>
+          EOF
+          cat << 'EOF' > app/src/main/res/drawable/ic_launcher_fg.xml
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+            <path android:fillColor="#FFFFFF" android:pathData="M50,28 L55,46 L73,51 L55,56 L50,74 L45,56 L27,51 L45,46 Z"/>
+            <path android:fillColor="#FFFFFF" android:pathData="M74,26 L76,32 L82,34 L76,36 L74,42 L72,36 L66,34 L72,32 Z"/>
+          </vector>
+          EOF
+          cat << 'EOF' > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+            <background android:drawable="@drawable/ic_launcher_bg"/>
+            <foreground android:drawable="@drawable/ic_launcher_fg"/>
+          </adaptive-icon>
+          EOF
+          cat << 'EOF' > app/src/main/res/values/strings.xml
+          <resources><string name="app_name">CloseBy</string></resources>
+          EOF
+          cat << 'EOF' > app/src/main/res/values/themes.xml
+          <resources><style name="Theme.CloseBy" parent="Theme.AppCompat.Light.NoActionBar" /></resources>
+          EOF
+          cat << 'EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET" />
+            <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+            <uses-permission android:name="android.permission.RECORD_AUDIO" />
+            <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+            <uses-permission android:name="android.permission.CAMERA" />
+            <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+            <uses-permission android:name="android.permission.VIBRATE" />
+            <application android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:label="@string/app_name" android:theme="@style/Theme.CloseBy">
+              <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|keyboardHidden">
+                <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+          cat << 'EOF' > app/src/main/java/com/closeby/app/MainActivity.kt
+          package com.closeby.app
+          import android.Manifest
+          import android.annotation.SuppressLint
+          import android.app.Activity
+          import android.content.Intent
+          import android.net.Uri
+          import android.os.Build
+          import android.os.Bundle
+          import android.webkit.*
+          import androidx.activity.OnBackPressedCallback
+          import androidx.activity.result.contract.ActivityResultContracts
+          import androidx.appcompat.app.AppCompatActivity
+          import androidx.core.app.ActivityCompat
+          class MainActivity : AppCompatActivity() {
+            private var fileCallback: ValueCallback<Array<Uri>>? = null
+            private val filePicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+              val uris = if (res.resultCode == Activity.RESULT_OK && res.data?.data != null) arrayOf(res.data!!.data!!) else null
+              fileCallback?.onReceiveValue(uris)
+              fileCallback = null
+            }
+            @SuppressLint("SetJavaScriptEnabled")
+            override fun onCreate(savedInstanceState: Bundle?) {
+              super.onCreate(savedInstanceState)
+              val perms = mutableListOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+              if (Build.VERSION.SDK_INT >= 33) perms.add(Manifest.permission.POST_NOTIFICATIONS)
+              ActivityCompat.requestPermissions(this, perms.toTypedArray(), 1)
+              val wv = WebView(this)
+              setContentView(wv)
+              wv.settings.javaScriptEnabled = true
+              wv.settings.domStorageEnabled = true
+              wv.settings.mediaPlaybackRequiresUserGesture = false
+              wv.settings.allowFileAccess = true
+              wv.webViewClient = WebViewClient()
+              wv.webChromeClient = object : WebChromeClient() {
+                override fun onPermissionRequest(r: PermissionRequest?) { r?.grant(r.resources) }
+                override fun onShowFileChooser(v: WebView?, cb: ValueCallback<Array<Uri>>?, p: FileChooserParams?): Boolean {
+                  fileCallback?.onReceiveValue(null)
+                  fileCallback = cb
+                  val i = Intent(Intent.ACTION_GET_CONTENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type = "*/*" }
+                  filePicker.launch(Intent.createChooser(i, "Select File"))
+                  return true
+                }
+              }
+              wv.loadUrl("file:///android_asset/index.html")
+              onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() { if (wv.canGoBack()) wv.goBack() else finish() }
+              })
+            }
+          }
+          EOF
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CloseBy-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          
