@@ -61,6 +61,7 @@ jobs:
           dependencies { implementation("androidx.core:core-ktx:1.13.1"); implementation("androidx.appcompat:appcompat:1.7.0") }
           EOF
           cat << 'EOF' > app/src/main/res/xml/file_paths.xml
+          <?xml version="1.0" encoding="utf-8"?>
           <paths xmlns:android="http://schemas.android.com/apk/res/android">
             <root-path name="root" path="." />
           </paths>
@@ -104,11 +105,7 @@ jobs:
                 <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
               </activity>
               <service android:name=".CloseByService" android:exported="false" android:foregroundServiceType="dataSync" />
-              <provider
-                android:name="androidx.core.content.FileProvider"
-                android:authorities="com.closeby.app.fileprovider"
-                android:exported="false"
-                android:grantUriPermissions="true">
+              <provider android:name="androidx.core.content.FileProvider" android:authorities="com.closeby.app.fileprovider" android:exported="false" android:grantUriPermissions="true">
                 <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
               </provider>
             </application>
@@ -119,7 +116,6 @@ jobs:
           import android.app.*
           import android.content.Context
           import android.content.Intent
-          import android.content.pm.ServiceInfo
           import android.os.Build
           import android.os.IBinder
           import androidx.core.app.NotificationCompat
@@ -148,8 +144,8 @@ jobs:
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setOngoing(true)
                 .build()
-              if (Build.VERSION.SDK_INT >= 34) {
-                startForeground(1, bgNotif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+              if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(1, bgNotif, 1)
               } else {
                 startForeground(1, bgNotif)
               }
@@ -169,9 +165,8 @@ jobs:
               if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 nm.createNotificationChannel(NotificationChannel("closeby_bg", "Background Connection", NotificationManager.IMPORTANCE_LOW))
-                val alertCh = NotificationChannel("closeby_alerts", "Partner Alerts", NotificationManager.IMPORTANCE_HIGH).apply {
-                  enableVibration(true)
-                }
+                val alertCh = NotificationChannel("closeby_alerts", "Partner Alerts", NotificationManager.IMPORTANCE_HIGH)
+                alertCh.enableVibration(true)
                 nm.createNotificationChannel(alertCh)
               }
             }
@@ -184,14 +179,12 @@ jobs:
                 while (running && roomCode.isNotEmpty()) {
                   try {
                     val topic = "closeby-" + roomCode.lowercase()
-                    val conn = (URL("https://ntfy.sh/$topic/sse").openConnection() as HttpURLConnection).apply {
-                      connectTimeout = 10000
-                      readTimeout = 0
-                    }
+                    val conn = URL("https://ntfy.sh/$topic/sse").openConnection() as HttpURLConnection
+                    conn.connectTimeout = 10000
+                    conn.readTimeout = 0
                     val reader = BufferedReader(InputStreamReader(conn.inputStream))
-                    var line: String?
-                    while (running && reader.readLine().also { line = it } != null) {
-                      val l = line ?: continue
+                    while (running) {
+                      val l = reader.readLine() ?: break
                       if (l.startsWith("data:")) {
                         val json = JSONObject(l.substring(5).trim())
                         if (json.optString("event") == "message") {
@@ -242,8 +235,6 @@ jobs:
           import android.os.Build
           import android.os.Bundle
           import android.webkit.*
-          import androidx.activity.OnBackPressedCallback
-          import androidx.activity.result.contract.ActivityResultContracts
           import androidx.appcompat.app.AppCompatActivity
           import androidx.core.app.ActivityCompat
           import androidx.core.content.ContextCompat
@@ -251,18 +242,12 @@ jobs:
           import java.io.File
           class MainActivity : AppCompatActivity() {
             private var fileCallback: ValueCallback<Array<Uri>>? = null
-            private val filePicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
-              val uris = if (res.resultCode == Activity.RESULT_OK && res.data?.data != null) arrayOf(res.data!!.data!!) else null
-              fileCallback?.onReceiveValue(uris)
-              fileCallback = null
-            }
             inner class Bridge {
               @JavascriptInterface
               fun setRoom(code: String, name: String) {
-                val i = Intent(this@MainActivity, CloseByService::class.java).apply {
-                  putExtra("room", code)
-                  putExtra("name", name)
-                }
+                val i = Intent(this@MainActivity, CloseByService::class.java)
+                i.putExtra("room", code)
+                i.putExtra("name", name)
                 if (code.isNotEmpty()) ContextCompat.startForegroundService(this@MainActivity, i)
                 else stopService(i)
               }
@@ -271,11 +256,10 @@ jobs:
                 try {
                   val apkFile = File(applicationInfo.sourceDir)
                   val uri = FileProvider.getUriForFile(this@MainActivity, "com.closeby.app.fileprovider", apkFile)
-                  val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = "application/vnd.android.package-archive"
-                    putExtra(Intent.EXTRA_STREAM, uri)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                  }
+                  val shareIntent = Intent(Intent.ACTION_SEND)
+                  shareIntent.type = "application/vnd.android.package-archive"
+                  shareIntent.putExtra(Intent.EXTRA_STREAM, uri)
+                  shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                   startActivity(Intent.createChooser(shareIntent, "Share CloseBy App"))
                 } catch (_: Exception) {}
               }
@@ -299,28 +283,35 @@ jobs:
                 override fun onShowFileChooser(v: WebView?, cb: ValueCallback<Array<Uri>>?, p: FileChooserParams?): Boolean {
                   fileCallback?.onReceiveValue(null)
                   fileCallback = cb
-                  val i = Intent(Intent.ACTION_GET_CONTENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type = "*/*" }
-                  filePicker.launch(Intent.createChooser(i, "Select File"))
+                  val i = Intent(Intent.ACTION_GET_CONTENT)
+                  i.addCategory(Intent.CATEGORY_OPENABLE)
+                  i.type = "*/*"
+                  startActivityForResult(Intent.createChooser(i, "Select File"), 200)
                   return true
                 }
               }
               wv.loadUrl("file:///android_asset/index.html")
-              onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-                override fun handleOnBackPressed() { if (wv.canGoBack()) wv.goBack() else finish() }
-              })
+            }
+            @Deprecated("Deprecated in Java")
+            override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+              super.onActivityResult(requestCode, resultCode, data)
+              if (requestCode == 200) {
+                val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
+                fileCallback?.onReceiveValue(if (uri != null) arrayOf(uri) else null)
+                fileCallback = null
+              }
             }
           }
           EOF
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           java-version: '17'
           distribution: 'temurin'
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - run: gradle assembleDebug
+      - run: gradle assembleDebug --console=plain
       - uses: actions/upload-artifact@v4
         with:
           name: CloseBy-APK
           path: app/build/outputs/apk/debug/app-debug.apk
-          
